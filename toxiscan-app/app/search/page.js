@@ -2,39 +2,38 @@
 import {
   Box,
   Typography,
-  Tooltip,
   ThemeProvider,
-  useTheme,
   Toolbar,
-  Paper,
   TextField,
   IconButton,
   Select,
   MenuItem,
-  Button, // Import Button for pagination
+  Button,
   GlobalStyles,
-  Modal,
-  Backdrop,
-  Fade,
+  InputAdornment,
+  Card,
+  CardContent,
+  Skeleton,
+  LinearProgress,
 } from "@mui/material";
-import FullscreenIcon from "@mui/icons-material/Fullscreen";
+import {
+  Search as SearchIcon,
+  ArrowUpward as ArrowUpwardIcon,
+  FilterList as FilterIcon,
+  QrCodeScanner,
+} from "@mui/icons-material";
 import { useRouter } from "next/navigation";
 import CustomTheme from "../components/Theme";
 import CustomAppBar from "../components/CustomAppBar";
-import { useEffect, useState, useCallback } from "react";
-import { BorderColor, NoFood as NoFoodIcon } from "@mui/icons-material";
-import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
-import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
-import SearchIcon from "@mui/icons-material/Search";
+import { useEffect, useState, useCallback, useRef } from "react";
+import { NoFood as NoFoodIcon, ErrorOutline } from "@mui/icons-material";
 import debounce from "lodash/debounce";
-import ProductDisplay from "../components/ProductDisplay";
 import { useAuth } from "@clerk/nextjs";
-
-export default function Home() {
-  const theme = useTheme();
+const MIN_SEARCH_CHARS = 3;
+export default function SearchPage() {
   const router = useRouter();
   const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [country, setCountry] = useState("");
@@ -42,393 +41,292 @@ export default function Home() {
   const [category, setCategory] = useState("");
   const [page, setPage] = useState(1);
   const [showScrollUp, setShowScrollUp] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const [openModal, setOpenModal] = useState(false);
-  const { isSignedIn } = useAuth(); // Check if user is signed in
-
-  const handlePageChange = (newPage) => {
-    setPage(newPage);
-  };
-
-  // Define the debounced API fetch function
-  const fetchProductsDebounced = useCallback(
-    debounce(async (search) => {
+  const { isSignedIn } = useAuth();
+  const abortRef = useRef(null);
+  const prevLenRef = useRef(0);
+  const trimmedSearch = searchTerm.trim();
+  const doFetch = useCallback(
+    async (search, countryVal, sortByVal, categoryVal, pageVal) => {
+      if (abortRef.current) abortRef.current.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setLoading(true);
+      setError(null);
       try {
-        const query = new URLSearchParams({
-          tagtype_0: "countries",
-          tag_contains_0: "contains",
-          tag_0: country,
-          sort_by: sortBy,
+        const params = new URLSearchParams({
           page_size: "50",
-          page: page.toString(),
-          category: category,
-          search: search,
-        }).toString();
-
-        const response = await fetch(`/api/products?${query}`);
-        if (!response.ok) {
-          throw new Error("Network response was not ok");
+          page: (pageVal || 1).toString(),
+          search: (search || "").trim(),
+          country: countryVal || "",
+          sort_by: sortByVal || "",
+          category: categoryVal || "",
+        });
+        const res = await fetch(`/api/products?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to load products");
         }
-        const data = await response.json();
-        setProducts(data);
-        setLoading(false);
-      } catch (error) {
-        setError(error.message);
-        setLoading(false);
+        setProducts(Array.isArray(data) ? data : []);
+        setError(null);
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setError(err.message);
+          setProducts([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
-    }, 600), // 500ms delay after the user stops typing
-    [country, sortBy, category, page]
+    },
+    []
   );
-
+  const debouncedFetch = useCallback(
+    debounce((search, countryVal, sortByVal, categoryVal, pageVal) => {
+      doFetch(search, countryVal, sortByVal, categoryVal, pageVal);
+    }, 500),
+    [doFetch]
+  );
   useEffect(() => {
-    fetchProductsDebounced(searchTerm);
-  }, [searchTerm, fetchProductsDebounced]);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      if (window.scrollY > 300) {
-        setShowScrollUp(true);
-      } else {
-        setShowScrollUp(false);
-      }
-    };
-
-    window.addEventListener("scroll", handleScroll);
-    return () => {
-      window.removeEventListener("scroll", handleScroll);
-    };
-  }, []);
-
-  const handleSearch = (e) => {
-    setSearchTerm(e.target.value);
-    setPage(1); // Reset to the first page on new search
-  };
-
-  const handleScanClick = () => {
-    if (isSignedIn) {
-      router.push("/scanner");
-    } else {
-      router.push("/sign-in"); // Redirect to sign-in page if not signed in
+    const prevLen = prevLenRef.current;
+    const curLen = trimmedSearch.length;
+    const isIncreasing = curLen > prevLen;
+    const isDecreasing = curLen < prevLen;
+    const hasCategory = category.trim();
+    prevLenRef.current = curLen;
+    if (isDecreasing) {
+      return;
     }
+    if (curLen === 0 && !hasCategory) {
+      debouncedFetch("", country, sortBy, "", page);
+      return;
+    }
+    if (isIncreasing && curLen < MIN_SEARCH_CHARS && !hasCategory) {
+      return;
+    }
+    debouncedFetch(trimmedSearch, country, sortBy, category, page);
+    return () => abortRef.current?.abort();
+  }, [trimmedSearch, country, sortBy, category, page, debouncedFetch]);
+  useEffect(() => {
+    const onScroll = () => setShowScrollUp(window.scrollY > 400);
+    window.addEventListener("scroll", onScroll);
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  const handleScanClick = () => {
+    router.push(isSignedIn ? "/scanner" : "/sign-in");
   };
-  const scrollToBottom = () => {
-    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  const handleFilterChange = (setter) => (e) => {
+    setter(e.target.value);
+    setPage(1);
   };
-
-  const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-  const handleProductClick = (product) => {
-    setSelectedProduct(product);
-    setOpenModal(true); // Open the modal
-  };
-
-  const handleCloseModal = () => {
-    setOpenModal(false);
-    setSelectedProduct(null); // Clear the selected product
-  };
-
-  const filteredProducts = products;
-
-  if (error) {
-    return <Typography>Error: {error}</Typography>;
-  }
-
   return (
     <ThemeProvider theme={CustomTheme}>
-      {/* Global Styles to set the background color of the whole screen */}
-      <GlobalStyles
-        styles={{
-          body: {
-            backgroundColor: "#9fdf9c",
-            margin: 0,
-            padding: 0,
-          },
-        }}
-      />
+      <GlobalStyles styles={{ body: { bgcolor: "#e8f5e9" } }} />
       <CustomAppBar />
       <Toolbar />
-
-      <Box
-        sx={{
-          padding: theme.spacing(2),
-          textAlign: "center",
-        }}
-      >
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            mb: 3,
-            marginTop: 5,
-            marginLeft: "auto",
-            marginRight: "auto",
-            width: "100%",
-            maxWidth: 600, // Adjust maxWidth as needed
-          }}
-        >
+      <Box sx={{ minHeight: "100vh", bgcolor: "#e8f5e9", pb: 6 }}>
+        <Box sx={{ pt: 4, pb: 3, px: { xs: 2, sm: 4 }, maxWidth: 900, mx: "auto" }}>
           <TextField
-            variant="outlined"
-            placeholder="Search Products"
-            onChange={handleSearch}
+            fullWidth
+            placeholder="Search products..."
+            value={searchTerm}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setPage(1);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                debouncedFetch.cancel();
+                doFetch(trimmedSearch, country, sortBy, category, page);
+              }
+            }}
             sx={{
-              width: "100%",
-              maxWidth: 600, // Adjust maxWidth as needed
-              bgcolor: "#c6ebc3",
+              "& .MuiOutlinedInput-root": {
+                borderRadius: 4,
+                bgcolor: "white",
+                fontSize: "1.05rem",
+                boxShadow: "0 2px 12px rgba(0,0,0,0.04)",
+                "& fieldset": { borderColor: "rgba(0,0,0,0.06)" },
+                "&:hover fieldset": { borderColor: "primary.main" },
+              },
+            }}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchIcon color="action" />
+                </InputAdornment>
+              ),
             }}
           />
-          
-          <Tooltip title="Search" placement="right" arrow>
-            <IconButton
-              color="primary"
-              onClick={() => fetchProductsDebounced(searchTerm)} // Handle Search Glass click
-              sx={{ ml: 1 }}
+          {trimmedSearch.length > 0 && trimmedSearch.length < MIN_SEARCH_CHARS && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ ml: 2, mt: 0.5, display: "block" }}
             >
-              <SearchIcon sx={{ fontSize: 40 }} />
-            </IconButton>
-          </Tooltip>
-
-          <Tooltip title="Use Scanner" placement="right" arrow>
-            <IconButton
-              color="primary"
-              onClick={handleScanClick} // Use onClick to handle scanning
-              sx={{ mt: 2 }} // Margin top to create space between search bar and button
-            >
-              <FullscreenIcon sx={{ fontSize: 100 }} />
-            </IconButton>
-          </Tooltip>
-        </Box>
-
-        {/* Dropdown Menus for Queries */}
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "center",
-            gap: theme.spacing(2),
-            mb: 3,
-            flexWrap: "wrap", // Allows dropdowns to wrap to the next line on smaller screens
-          }}
-        >
-          <Select
-            value={country}
-            onChange={(e) => setCountry(e.target.value)}
-            displayEmpty
-            variant="outlined"
-            sx={{ minWidth: 200, maxWidth: 250, bgcolor: "#c6ebc3" }}
-          >
-            <MenuItem value="">Countries</MenuItem>
-            <MenuItem value="united states">United States</MenuItem>
-            <MenuItem value="united kingdom">United Kingdom</MenuItem>
-            <MenuItem value="bangladesh">Bangladesh</MenuItem>
-            <MenuItem value="brazil">Brazil</MenuItem>
-            <MenuItem value="canada">Canada</MenuItem>
-            <MenuItem value="china">China</MenuItem>
-            <MenuItem value="france">France</MenuItem>
-            <MenuItem value="germany">Germany</MenuItem>
-            <MenuItem value="india">India</MenuItem>
-            <MenuItem value="italy">Italy</MenuItem>
-            <MenuItem value="mexico">Mexico</MenuItem>
-            <MenuItem value="morocco">Morocco</MenuItem>
-            <MenuItem value="pakistan">Pakistan</MenuItem>
-            <MenuItem value="russia">Russia</MenuItem>
-            <MenuItem value="saudi arabia">Saudi Arabia</MenuItem>
-            <MenuItem value="south africa">South Africa</MenuItem>
-            <MenuItem value="spain">Spain</MenuItem>
-            <MenuItem value="turkey">Turkey</MenuItem>
-
-            {/* Add more countries as needed */}
-          </Select>
-
-          <Select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            displayEmpty
-            variant="outlined"
-            sx={{ minWidth: 200, maxWidth: 250, bgcolor: "#c6ebc3" }}
-          >
-            <MenuItem value="">Sort By</MenuItem>
-            <MenuItem value="popularity">Popularity</MenuItem>
-            <MenuItem value="nutriscore_score">Nutri Score</MenuItem>
-            <MenuItem value="ecoscore_score">Eco Score</MenuItem>
-          </Select>
-
-          <Select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            displayEmpty
-            variant="outlined"
-            sx={{ minWidth: 200, maxWidth: 250, bgcolor: "#c6ebc3" }}
-          >
-            <MenuItem value="">All Categories</MenuItem>
-            <MenuItem value="breads">Breads</MenuItem>
-            <MenuItem value="breakfasts">Breakfasts</MenuItem>
-            <MenuItem value="canned foods">Canned Foods</MenuItem>
-            <MenuItem value="cereals">Cereals</MenuItem>
-            <MenuItem value="cheeses">Cheeses</MenuItem>
-            <MenuItem value="chips">Chips</MenuItem>
-            <MenuItem value="chocolates">Chocolates</MenuItem>
-            <MenuItem value="dairies">Dairies</MenuItem>
-            <MenuItem value="frozen foods">Frozen Foods</MenuItem>
-            <MenuItem value="groceries">Groceries</MenuItem>
-            <MenuItem value="juice">Juice</MenuItem>
-            <MenuItem value="meats">Meats</MenuItem>
-            <MenuItem value="pastas">Pastas</MenuItem>
-            <MenuItem value="plant-based-foods">Plant Based Foods</MenuItem>
-            <MenuItem value="seafoods">Seafoods</MenuItem>
-            <MenuItem value="snacks">Snacks</MenuItem>
-          </Select>
-        </Box>
-
-        <Typography variant="h4" gutterBottom>
-          Products
-        </Typography>
-
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "row",
-            flexWrap: "wrap",
-            justifyContent: "center",
-            gap: theme.spacing(3),
-            padding: theme.spacing(2),
-          }}
-        >
-          {filteredProducts.length > 0 ? (
-            filteredProducts.map((product, index) => (
-              <Box
-                key={index}
-                sx={{
-                  width: { xs: "100%", sm: "45%", md: "30%", lg: "22%" },
-                  mb: 3,
-                  display: "flex",
-                  justifyContent: "center",
-                }}
-                onClick={() => handleProductClick(product)}
-              >
-                <Paper
-                  elevation={5}
-                  sx={{
-                    padding: 2,
-                    textAlign: "center",
-                    width: "100%",
-                    borderRadius: 10,
-                    "&:hover": {
-                      border: "5px solid",
-                      borderColor: (theme) => theme.palette.primary.main,
-                    },
-                  }}
-                >
-                  {product.image_url ? (
-                    <img
-                      src={product.image_url}
-                      alt={product.product_name || "Product Image"}
-                      width={200}
-                      height={200}
-                      style={{ objectFit: "contain" }}
-                    />
-                  ) : (
-                    <NoFoodIcon style={{ fontSize: 200 }} />
-                  )}
-                  <Typography variant="h6" gutterBottom>
-                    {product.product_name || "Unknown Product"}
-                  </Typography>
-                </Paper>
-              </Box>
-            ))
-          ) : (
-            <Typography>No products found.</Typography>
+              Keep typing to search (or press Enter)
+            </Typography>
           )}
-        </Box>
 
-        {/* Pagination Controls*/}
-        <Box sx={{ display: "flex", justifyContent: "center", mt: 3 }}>
-          <Button
-            variant="contained"
-            disabled={page === 1}
-            onClick={() => handlePageChange(1)} // Go to the first page
-          >
-            First Page
-          </Button>
-          <Button
-            variant="contained"
-            disabled={page === 1}
-            onClick={() => handlePageChange(page - 1)}
-            sx={{ mx: 2 }}
-          >
-            Previous
-          </Button>
-          <Typography variant="body1" sx={{ mx: 2 }}>
-            Page {page}
-          </Typography>
-          <Button
-            variant="contained"
-            onClick={() => handlePageChange(page + 1)}
-            sx={{ mx: 2 }}
-          >
-            Next
-          </Button>
-        </Box>
-
-        {/* Scroll to Bottom Button */}
-        <Box sx={{ display: "flex", justifyContent: "center", mt: 3 }}>
-          <IconButton
-            color="primary"
-            onClick={scrollToBottom}
-            sx={{ position: "fixed", bottom: 16, right: 16 }}
-          >
-            <ArrowDownwardIcon sx={{ fontSize: 40 }} />
-          </IconButton>
-        </Box>
-
-        {/* Scroll to Top Button */}
-        {showScrollUp && (
-          <Box sx={{ display: "flex", justifyContent: "center", mt: 3 }}>
-            <IconButton
-              color="primary"
-              onClick={scrollToTop}
-              sx={{ position: "fixed", bottom: 80, right: 16 }}
+          <Box sx={{ display: "flex", gap: 2, mt: 2, flexWrap: "wrap", alignItems: "center" }}>
+            <Button
+              variant="outlined"
+              startIcon={<QrCodeScanner />}
+              onClick={handleScanClick}
+              sx={{ borderRadius: 3, textTransform: "none" }}
             >
-              <ArrowUpwardIcon sx={{ fontSize: 40 }} />
-            </IconButton>
+              Scan Barcode
+            </Button>
+            <Select
+              value={country}
+              onChange={handleFilterChange(setCountry)}
+              displayEmpty
+              size="small"
+              sx={{ minWidth: 140, bgcolor: "white", borderRadius: 2 }}
+            >
+              <MenuItem value="">All Countries</MenuItem>
+              <MenuItem value="united-states">United States</MenuItem>
+              <MenuItem value="france">France</MenuItem>
+              <MenuItem value="germany">Germany</MenuItem>
+              <MenuItem value="united-kingdom">United Kingdom</MenuItem>
+              <MenuItem value="canada">Canada</MenuItem>
+              <MenuItem value="australia">Australia</MenuItem>
+            </Select>
+            <Select
+              value={category}
+              onChange={handleFilterChange(setCategory)}
+              displayEmpty
+              size="small"
+              sx={{ minWidth: 140, bgcolor: "white", borderRadius: 2 }}
+            >
+              <MenuItem value="">All Categories</MenuItem>
+              <MenuItem value="beverages">Beverages</MenuItem>
+              <MenuItem value="dairies">Dairies</MenuItem>
+              <MenuItem value="snacks">Snacks</MenuItem>
+              <MenuItem value="breakfasts">Breakfasts</MenuItem>
+              <MenuItem value="cereals">Cereals</MenuItem>
+              <MenuItem value="desserts">Desserts</MenuItem>
+              <MenuItem value="meats">Meats</MenuItem>
+              <MenuItem value="fishes">Fishes</MenuItem>
+            </Select>
+            <Select
+              value={sortBy}
+              onChange={handleFilterChange(setSortBy)}
+              displayEmpty
+              size="small"
+              sx={{ minWidth: 140, bgcolor: "white", borderRadius: 2 }}
+            >
+              <MenuItem value="">Sort By</MenuItem>
+              <MenuItem value="nutriscore">Nutri-Score</MenuItem>
+              <MenuItem value="ecoscore">Eco-Score</MenuItem>
+              <MenuItem value="nova">NOVA Group</MenuItem>
+              <MenuItem value="popularity">Popularity</MenuItem>
+            </Select>
+          </Box>
+        </Box>
+
+        {loading && (
+          <Box sx={{ px: { xs: 2, sm: 4 }, maxWidth: 900, mx: "auto" }}>
+            <LinearProgress sx={{ mb: 2, borderRadius: 1 }} />
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(3, 1fr)" }, gap: 2 }}>
+              {[...Array(6)].map((_, i) => (
+                <Card key={i} sx={{ borderRadius: 3 }}>
+                  <Skeleton variant="rectangular" height={140} />
+                  <CardContent>
+                    <Skeleton variant="text" width="80%" />
+                    <Skeleton variant="text" width="60%" />
+                  </CardContent>
+                </Card>
+              ))}
+            </Box>
           </Box>
         )}
-      </Box>
-      <Modal
-        open={openModal}
-        onClose={handleCloseModal}
-        closeAfterTransition
-        sx={{
-          zIndex: 1200, // Ensure it's above the Go To Bar
-        }}
-      >
-        <Fade in={openModal}>
-          <Box
+
+        {error && !loading && (
+          <Box sx={{ textAlign: "center", py: 8, px: 2 }}>
+            <ErrorOutline sx={{ fontSize: 64, color: "error.main", mb: 2 }} />
+            <Typography variant="h6" gutterBottom>{error}</Typography>
+            <Button variant="contained" onClick={() => doFetch(trimmedSearch, country, sortBy, category, page)}>
+              Retry
+            </Button>
+          </Box>
+        )}
+
+        {!loading && !error && products.length === 0 && trimmedSearch.length >= MIN_SEARCH_CHARS && (
+          <Box sx={{ textAlign: "center", py: 8, px: 2 }}>
+            <NoFoodIcon sx={{ fontSize: 64, color: "text.disabled", mb: 2 }} />
+            <Typography variant="h6" gutterBottom>No products found</Typography>
+            <Typography color="text.secondary">Try a different search term or adjust your filters.</Typography>
+          </Box>
+        )}
+
+        {!loading && products.length > 0 && (
+          <Box sx={{ px: { xs: 2, sm: 4 }, maxWidth: 900, mx: "auto" }}>
+            <Typography variant="body2" color="text.secondary" mb={2}>
+              Showing {products.length} product{products.length !== 1 ? "s" : ""}
+            </Typography>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(3, 1fr)" }, gap: 2 }}>
+              {products.map((product, index) => (
+                <Card
+                  key={product._id || index}
+                  onClick={() => product.code && router.push(`/product/${product.code}`)}
+                  sx={{
+                    borderRadius: 3,
+                    cursor: product.code ? "pointer" : "default",
+                    transition: "all 0.2s",
+                    "&:hover": product.code ? {
+                      transform: "translateY(-4px)",
+                      boxShadow: "0 8px 32px rgba(41,82,74,0.15)",
+                    } : {},
+                  }}
+                >
+                  {product.image_front_small_url && (
+                    <Box
+                      component="img"
+                      src={product.image_front_small_url}
+                      alt={product.product_name || "Product"}
+                      sx={{ width: "100%", height: 140, objectFit: "contain", bgcolor: "#f9f9f9", p: 1 }}
+                      onError={(e) => { e.target.style.display = "none"; }}
+                    />
+                  )}
+                  <CardContent sx={{ p: 2 }}>
+                    <Typography variant="subtitle1" fontWeight={700} noWrap>
+                      {product.product_name || "Unknown Product"}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" noWrap>
+                      {product.brands || "Unknown brand"}
+                    </Typography>
+                    {product.nutriscore_grade && (
+                      <Box sx={{ mt: 1, display: "inline-block", px: 1.5, py: 0.5, borderRadius: 1, bgcolor: "primary.main", color: "white", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
+                        Nutri-Score {product.nutriscore_grade.toUpperCase()}
+                      </Box>
+                    )}
+                  </CardContent>
+                </Card>
+              ))}
+            </Box>
+          </Box>
+        )}
+
+        {showScrollUp && (
+          <IconButton
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
             sx={{
-              backgroundColor: "#9fdf9c",
-              backgroundSize: "cover",
-              backgroundRepeat: "no-repeat",
-              backgroundPosition: "center center",
-              maxWidth: "100%",
-              maxHeight: "80%",
-              transform: "translate(-50%, -50%)",
-              position: "absolute",
-              top: "50%",
-              left: "50%",
-              overflowY: "auto",
-              border: "2px solid #000",
-              boxShadow: 24,
-              p: 4,
+              position: "fixed",
+              bottom: 24,
+              right: 24,
+              bgcolor: "primary.main",
+              color: "white",
+              "&:hover": { bgcolor: "primary.dark" },
+              boxShadow: "0 4px 16px rgba(41,82,74,0.3)",
             }}
           >
-            {selectedProduct && (
-              <Box sx={{ mt: -4 }}>
-                <ProductDisplay productData={selectedProduct} />
-              </Box>
-            )}
-          </Box>
-        </Fade>
-      </Modal>
+            <ArrowUpwardIcon />
+          </IconButton>
+        )}
+      </Box>
     </ThemeProvider>
   );
 }

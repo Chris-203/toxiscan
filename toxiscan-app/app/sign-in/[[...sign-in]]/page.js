@@ -1,24 +1,24 @@
 "use client";
 import React from "react";
-import { Box, Typography, AppBar, Toolbar, Button } from "@mui/material";
-import { styled } from "@mui/material/styles";
+import { Box, Typography } from "@mui/material";
 import { SignIn } from "@clerk/nextjs";
-
 export default function SignInPage() {
   return (
-    <Box>
-      <Box
-        display="flex"
-        flexDirection="column"
-        justifyContent="center"
-        alignItems="center"
-        sx={{ textAlign: "center", my: 4, mt: 10 }}
-      >
-        <Typography variant="h4" gutterBottom>
-          Sign In
-        </Typography>
-        <SignIn />
-      </Box>
+    <Box
+      sx={{
+        minHeight: "100vh",
+        bgcolor: "#e8f5e9",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        px: 2,
+      }}
+    >
+      <Typography variant="h4" fontWeight={800} gutterBottom sx={{ color: "#29524a", mb: 3 }}>
+        Welcome Back
+      </Typography>
+      <SignIn />
     </Box>
   );
 }

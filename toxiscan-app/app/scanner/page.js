@@ -1,167 +1,359 @@
 "use client";
-import React, { useRef, useState, useEffect, theme } from "react";
+import React, { useRef, useState, useEffect, useCallback } from "react";
 import {
-  Button,
   Box,
   Typography,
-  CircularProgress,
-  Container,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Paper,
-  ThemeProvider,
-  Toolbar,
+  Button,
+  IconButton,
+  Card,
+  CardContent,
+  keyframes,
 } from "@mui/material";
+import { ThemeProvider } from "@mui/material/styles";
 import { BarcodeDetector } from "barcode-detector";
-import Image from "next/image";
-import ProductDisplay from "../components/ProductDisplay";
 import CustomTheme from "../components/Theme";
 import CustomAppBar from "../components/CustomAppBar";
-import { useUser } from "@clerk/nextjs"; // Import useUser hook
-import { useRouter } from 'next/navigation'; // Import useRouter for redirection
-
-const BarcodeScanner = () => {
-  const { isSignedIn } = useUser(); // Get authentication status
-  const router = useRouter(); // Initialize useRouter
-  const [barcode, setBarcode] = useState(null);
-  const [error, setError] = useState(null);
-  const [isScanning, setIsScanning] = useState(false);
-  const [isSearching, setIsSearching] = useState(false);
+import { useUser } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
+import {
+  QrCodeScanner,
+  Stop,
+  FlashOff,
+  FlashOn,
+  CameraAlt,
+  ErrorOutline,
+  RestartAlt,
+  GridView,
+} from "@mui/icons-material";
+const fadeIn = keyframes`
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+`;
+const scanLine = keyframes`
+  0% { top: 8%; }
+  50% { top: 88%; }
+  100% { top: 8%; }
+`;
+const pulse = keyframes`
+  0%, 100% { transform: scale(1); opacity: 0.6; }
+  50% { transform: scale(1.08); opacity: 1; }
+`;
+const cornerPulse = keyframes`
+  0%, 100% { opacity: 0.8; }
+  50% { opacity: 1; }
+`;
+function ScannerOverlay({ scanning }) {
+  return (
+    <Box
+      sx={{
+        position: "absolute",
+        inset: 0,
+        pointerEvents: "none",
+        zIndex: 2,
+      }}
+    >
+      {/* Darkened edges */}
+      <Box sx={{ position: "absolute", inset: 0, bgcolor: "rgba(0,0,0,0.3)" }} />
+      {/* Clear center viewport */}
+      <Box
+        sx={{
+          position: "absolute",
+          top: "50%",
+          left: "50%",
+          transform: "translate(-50%, -50%)",
+          width: "72%",
+          height: "50%",
+          bgcolor: "transparent",
+          boxShadow: "0 0 0 9999px rgba(0,0,0,0.45)",
+          borderRadius: 3,
+        }}
+      />
+      {/* Corner brackets */}
+      {[
+        { top: "calc(50% - 25% - 12px)", left: "calc(50% - 36% - 12px)" },
+        { top: "calc(50% - 25% - 12px)", right: "calc(50% - 36% - 12px)" },
+        { bottom: "calc(50% - 25% - 12px)", left: "calc(50% - 36% - 12px)" },
+        { bottom: "calc(50% - 25% - 12px)", right: "calc(50% - 36% - 12px)" },
+      ].map((pos, i) => (
+        <Box
+          key={i}
+          sx={{
+            position: "absolute",
+            width: 28,
+            height: 28,
+            borderColor: "white",
+            borderStyle: "solid",
+            borderWidth: 0,
+            ...(i === 0 && { borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 6 }),
+            ...(i === 1 && { borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 6 }),
+            ...(i === 2 && { borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 6 }),
+            ...(i === 3 && { borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 6 }),
+            animation: `${cornerPulse} 1.5s ease-in-out infinite`,
+            animationDelay: `${i * 0.15}s`,
+            ...pos,
+          }}
+        />
+      ))}
+      {/* Scanning line */}
+      {scanning && (
+        <Box
+          sx={{
+            position: "absolute",
+            left: "calc(50% - 36%)",
+            width: "72%",
+            height: 3,
+            borderRadius: 2,
+            background: "linear-gradient(90deg, transparent, #29524a, #9fdf9c, #29524a, transparent)",
+            animation: `${scanLine} 2s ease-in-out infinite`,
+            boxShadow: "0 0 16px rgba(41,82,74,0.6), 0 0 4px rgba(159,223,156,0.8)",
+          }}
+        />
+      )}
+      {/* Status badge */}
+      <Box
+        sx={{
+          position: "absolute",
+          bottom: 20,
+          left: "50%",
+          transform: "translateX(-50%)",
+          display: "flex",
+          alignItems: "center",
+          gap: 1.5,
+          bgcolor: "rgba(0,0,0,0.65)",
+          backdropFilter: "blur(12px)",
+          color: "white",
+          px: 3,
+          py: 1.5,
+          borderRadius: 4,
+          border: "1px solid rgba(255,255,255,0.1)",
+        }}
+      >
+        <Box
+          sx={{
+            width: 8,
+            height: 8,
+            borderRadius: "50%",
+            bgcolor: scanning ? "#9fdf9c" : "#ffc107",
+            animation: scanning ? `${pulse} 1.2s ease-in-out infinite` : "none",
+          }}
+        />
+        <Typography variant="body2" fontWeight={600}>
+          {scanning ? "Scanning for barcodes..." : "Initializing camera..."}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}
+function OfflinePlaceholder({ onStart }) {
+  return (
+    <Box
+      sx={{
+        width: "100%",
+        maxWidth: 460,
+        aspectRatio: "4/3",
+        borderRadius: 5,
+        bgcolor: "white",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        border: "2px dashed rgba(41,82,74,0.12)",
+        position: "relative",
+        overflow: "hidden",
+        animation: `${fadeIn} 0.5s ease`,
+      }}
+    >
+      {/* Decorative background circles */}
+      <Box
+        sx={{
+          position: "absolute",
+          width: 300,
+          height: 300,
+          borderRadius: "50%",
+          bgcolor: "rgba(41,82,74,0.03)",
+          top: -100,
+          right: -100,
+        }}
+      />
+      <Box
+        sx={{
+          position: "absolute",
+          width: 200,
+          height: 200,
+          borderRadius: "50%",
+          bgcolor: "rgba(41,82,74,0.03)",
+          bottom: -80,
+          left: -80,
+        }}
+      />
+      <CameraAlt sx={{ fontSize: 56, color: "rgba(41,82,74,0.2)", mb: 2 }} />
+      <Typography variant="h6" fontWeight={700} color="text.primary" mb={0.5}>
+        Ready to Scan
+      </Typography>
+      <Typography variant="body2" color="text.secondary" textAlign="center" mb={3} px={2}>
+        Point your camera at a product barcode to view health data
+      </Typography>
+      <Button
+        variant="contained"
+        color="primary"
+        size="large"
+        startIcon={<QrCodeScanner />}
+        onClick={onStart}
+        sx={{
+          px: 5,
+          py: 1.5,
+          borderRadius: 4,
+          fontWeight: 700,
+          fontSize: "1rem",
+        }}
+      >
+        Start Camera
+      </Button>
+    </Box>
+  );
+}
+function ErrorCard({ message, onRetry }) {
+  return (
+    <Card
+      sx={{
+        width: "100%",
+        maxWidth: 460,
+        animation: `${fadeIn} 0.4s ease`,
+        border: "1px solid rgba(220,53,69,0.15)",
+      }}
+    >
+      <CardContent sx={{ textAlign: "center", py: 4, px: 3 }}>
+        <Box
+          sx={{
+            width: 56,
+            height: 56,
+            borderRadius: "50%",
+            bgcolor: "rgba(220,53,69,0.08)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            mx: "auto",
+            mb: 2,
+          }}
+        >
+          <ErrorOutline sx={{ fontSize: 30, color: "#dc3545" }} />
+        </Box>
+        <Typography variant="h6" fontWeight={700} mb={1}>
+          Something went wrong
+        </Typography>
+        <Typography variant="body2" color="text.secondary" mb={3}>
+          {message}
+        </Typography>
+        <Button
+          variant="contained"
+          color="primary"
+          startIcon={<RestartAlt />}
+          onClick={onRetry}
+          sx={{ px: 4, py: 1.2, borderRadius: 3, fontWeight: 600 }}
+        >
+          Try Again
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+function BarcodeScanner() {
   const [cameraActive, setCameraActive] = useState(false);
-  const [waitingToStopCamera, setWaitingToStopCamera] = useState(false); // New variable
-  const [productData, setProductData] = useState(null); // New state for product data
-  const [TryAgain, setTryAgain] = useState(false);
+  const [error, setError] = useState(null);
+  const [scanning, setScanning] = useState(false);
   const videoRef = useRef(null);
+  const scanningRef = useRef(false);
+  const mountedRef = useRef(true);
+  const router = useRouter();
+  const { user } = useUser();
+
+  const stopCamera = useCallback(() => {
+    scanningRef.current = false;
+    setScanning(false);
+    if (videoRef.current?.srcObject) {
+      videoRef.current.srcObject.getTracks().forEach((t) => t.stop());
+      videoRef.current.srcObject = null;
+    }
+  }, []);
 
   useEffect(() => {
+    if (!cameraActive) return;
+    mountedRef.current = true;
 
-        // Redirect to login if user is not signed in
-        if (!isSignedIn) {
-          router.push('/sign-in'); // Redirect to the sign-in page
-          return;
-        }
-
+    let detector;
     const startCamera = async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "environment" },
+          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
         });
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
+        if (!mountedRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
 
-        videoRef.current.onplaying = () => {
-          setIsSearching(true);
-          detectBarcode();
-        };
+        detector = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "qr_code"] });
+        scanningRef.current = true;
+        setScanning(true);
 
-        videoRef.current.onloadedmetadata = () => {
-          videoRef.current.width = videoRef.current.videoWidth;
-          videoRef.current.height = videoRef.current.videoHeight;
-        };
-      } catch (err) {
-        console.error("Error accessing camera: ", err);
-        setError("Error accessing camera.");
-      }
-    };
-
-    const detectBarcode = async () => {
-      if (!videoRef.current || !isSearching || waitingToStopCamera) return; // Add condition for waitingToStopCamera
-
-      try {
-        const barcodeDetector = new BarcodeDetector({
-          formats: ["qr_code", "ean_13", "upc_a"],
-        });
-        const detect = async () => {
+        const loop = async () => {
+          if (!scanningRef.current || !mountedRef.current) return;
           try {
-            const barcodes = await barcodeDetector.detect(videoRef.current);
-            if (barcodes.length > 0) {
-              const detectedBarcode = barcodes[0].rawValue;
-              setBarcode(detectedBarcode);
-              setIsScanning(true);
-              setIsSearching(false); // Stop searching
-              setWaitingToStopCamera(true); // Indicate we're waiting to stop the camera
-
-              // Fetch product data
-              fetchProductDetails(detectedBarcode);
-
-              // If not product data found, stop camera and set try again to true
-              if (!productData) {
-                setCameraActive(false);
-                setTryAgain(true);
+            if (videoRef.current?.readyState === 4 && detector) {
+              const barcodes = await detector.detect(videoRef.current);
+              if (barcodes.length > 0) {
+                const code = barcodes[0].rawValue;
+                scanningRef.current = false;
+                setScanning(false);
+                stopCamera();
+                router.push(`/product/${code}`);
+                return;
               }
-
-              // Disable scanning and stop camera after 1 second
-              setTimeout(() => {
-                setCameraActive(false);
-                setIsScanning(false);
-                setWaitingToStopCamera(false); // Reset after stopping the camera
-                setIsSearching(false); // Reset after stopping the camera
-              }, 1000);
-              return; // Stop scanning once a barcode is detected
             }
-          } catch (err) {
-            console.error("Error detecting barcode: ", err);
-            setError("Error detecting barcode.");
+          } catch (detectionErr) {
+            // detection frame error, continue
           }
-          if (isSearching) {
-            requestAnimationFrame(detect); // Continue scanning if still searching
+          if (scanningRef.current && mountedRef.current) {
+            requestAnimationFrame(loop);
           }
         };
-        detect();
+        loop();
       } catch (err) {
-        console.error("Barcode Detector API is not supported or failed:", err);
-        setError("Barcode Detection API is not supported.");
-        setIsSearching(false);
+        if (mountedRef.current) {
+          if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+            setError("Camera access was denied. Please allow camera access in your browser settings.");
+          } else if (err.name === "NotFoundError") {
+            setError("No camera found on this device.");
+          } else {
+            setError("Could not start the camera. Please try again.");
+          }
+          setCameraActive(false);
+        }
       }
     };
-
-    const stopCamera = () => {
-      if (videoRef.current && videoRef.current.srcObject) {
-        const stream = videoRef.current.srcObject;
-        const tracks = stream.getTracks();
-        tracks.forEach((track) => track.stop());
-        videoRef.current.srcObject = null; // Clear the srcObject
-      }
-    };
-
-    if (cameraActive) {
-      startCamera();
-    } else {
-      stopCamera();
-    }
-
+    startCamera();
     return () => {
-      stopCamera(); // Ensure the camera stops when the component is unmounted
-    };
-  }, [cameraActive, isSearching, waitingToStopCamera,isSignedIn]); // Add waitingToStopCamera as a dependency
-
-  const fetchProductDetails = async (barcode) => {
-    setIsSearching(true);
-    setError(null);
-
-    try {
-      const response = await fetch(`/api/fetchProduct?barcode=${barcode}`);
-      if (!response.ok) {
-        throw new Error("Failed to fetch product data");
+      scanningRef.current = false;
+      mountedRef.current = false;
+      setScanning(false);
+      const video = videoRef.current;
+      if (video?.srcObject) {
+        video.srcObject.getTracks().forEach((t) => t.stop());
+        video.srcObject = null;
       }
-      const data = await response.json();
-      setProductData(data);
-    } catch (err) {
-      console.error("Error fetching product data:", err);
-      setError("Failed to fetch product data.");
-    } finally {
-      setIsSearching(false);
-    }
-  };
+    };
+  }, [cameraActive, router, stopCamera]);
 
-  const handleStartScan = () => {
+  const handleStart = () => {
+    setError(null);
     setCameraActive(true);
-    setBarcode(null);
-    setProductData(null); // Reset product data
+  };
+  const handleStop = () => {
+    stopCamera();
+    setCameraActive(false);
   };
 
   return (
@@ -169,130 +361,118 @@ const BarcodeScanner = () => {
       <CustomAppBar />
       <Box
         sx={{
+          minHeight: "100vh",
+          bgcolor: "#e8f5e9",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          // mt: 1,
+          pt: "84px",
+          px: 2,
         }}
       >
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: { xs: "column", md: "row" }, // Change direction based on screen width
-            alignItems: "center",
-            width: "100%",
-            justifyContent: "center",
-          }}
-        >
-          <Box>
+        {/* Header */}
+        <Box sx={{ textAlign: "center", mb: 3, animation: `${fadeIn} 0.4s ease` }}>
+          <Typography variant="h5" fontWeight={800}>
+            Barcode Scanner
+          </Typography>
+          <Typography variant="body2" color="text.secondary" mt={0.5}>
+            {cameraActive ? "Align barcode within the frame" : "Scan products to view health data"}
+          </Typography>
+        </Box>
+        {/* Camera viewport */}
+        {cameraActive && (
+          <Box
+            sx={{
+              width: "100%",
+              maxWidth: 460,
+              aspectRatio: "4/3",
+              borderRadius: 5,
+              overflow: "hidden",
+              bgcolor: "#0a0a0a",
+              position: "relative",
+              animation: `${fadeIn} 0.3s ease`,
+              boxShadow: "0 8px 40px rgba(0,0,0,0.2)",
+            }}
+          >
             <video
               ref={videoRef}
               style={{
                 width: "100%",
                 height: "100%",
-                display: cameraActive ? "block" : "none",
+                objectFit: "cover",
+                display: "block",
               }}
             />
+            <ScannerOverlay scanning={scanning} />
           </Box>
-
-          {productData && (
-            <Box>
-              <CustomAppBar />
-              <Toolbar />
-              <ProductDisplay productData={productData} />
-            </Box>
-          )}
-          {TryAgain && !productData && (
-            <Box
+        )}
+        {/* Offline placeholder */}
+        {!cameraActive && !error && (
+          <OfflinePlaceholder onStart={handleStart} />
+        )}
+        {/* Controls */}
+        <Box sx={{ display: "flex", gap: 2, my: 3 }}>
+          {cameraActive && (
+            <Button
+              variant="contained"
+              color="error"
+              size="large"
+              startIcon={<Stop />}
+              onClick={handleStop}
               sx={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: "10px",
+                px: 5,
+                py: 1.5,
+                borderRadius: 4,
+                fontWeight: 700,
+                fontSize: "1rem",
               }}
             >
-              <Typography variant="body1" align="center">
-                No product data found for the barcode.
-              </Typography>
-              <Typography variant="body1" align="center">
-                Please Try Again
-              </Typography>
-            </Box>
+              Stop Scanning
+            </Button>
+          )}
+          {!cameraActive && error && (
+            <Button
+              variant="contained"
+              size="large"
+              startIcon={<RestartAlt />}
+              onClick={handleStart}
+              sx={{
+                px: 5,
+                py: 1.5,
+                borderRadius: 4,
+                fontWeight: 700,
+                fontSize: "1rem",
+              }}
+            >
+              Try Again
+            </Button>
           )}
         </Box>
-
-        {isSearching && !isScanning && (
-          <Box
-            sx={{
-              position: "absolute",
-              top: "50%",
-              left: "50%",
-              transform: "translate(-50%, 90%)",
-              color: "lightblue",
-              backgroundColor: "rgba(0, 0, 0, 0.6)",
-              padding: "10px",
-              borderRadius: "5px",
-              fontSize: "16px",
-              fontWeight: "bold",
-              zIndex: 1,
-              textAlign: "center",
-            }}
-          >
-            <Typography variant="body1">Searching for Barcode...</Typography>
-            <Box sx={{ marginTop: "10px" }}>
-              <CircularProgress color="inherit" size={24} />
-            </Box>
-          </Box>
-        )}
-        {isScanning && (
-          <Box
-            sx={{
-              position: "absolute",
-              top: "50%",
-              left: "50%",
-              transform: "translate(-50%, 90%)",
-              color: "green",
-              backgroundColor: "rgba(0, 0, 0, 0.6)",
-              padding: "10px",
-              borderRadius: "5px",
-              fontSize: "16px",
-              fontWeight: "bold",
-              zIndex: 1,
-            }}
-          >
-            <Typography variant="body1">Scanning Barcode...</Typography>
-          </Box>
-        )}
-        <Box
-          sx={{
-            marginTop: "10px",
-            color: barcode ? "green" : "red",
-            fontSize: "18px",
-            fontWeight: "bold",
-            mt: 12,
-          }}
-        >
-          <Typography variant="body1">
-            Detected Barcode: {barcode || "None"}
-          </Typography>
-        </Box>
+        {/* Error */}
         {error && (
-          <Box sx={{ color: "red", marginTop: "10px" }}>
-            <Typography variant="body1">{error}</Typography>
+          <ErrorCard message={error} onRetry={handleStart} />
+        )}
+        {/* Manual entry hint */}
+        {!cameraActive && !error && (
+          <Box sx={{ mt: 1, animation: `${fadeIn} 0.6s ease` }}>
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              textAlign="center"
+              sx={{ cursor: "pointer", "&:hover": { color: "primary.main" } }}
+              onClick={() => {
+                const code = prompt("Enter a barcode number manually:");
+                if (code && code.trim()) {
+                  router.push(`/product/${code.trim()}`);
+                }
+              }}
+            >
+              Or enter barcode manually
+            </Typography>
           </Box>
         )}
-        <Button
-          variant="contained"
-          color="primary"
-          onClick={handleStartScan}
-          disabled={cameraActive}
-          sx={{ marginTop: "10px", mb: 3 }}
-        >
-          Start Scanning
-        </Button>
       </Box>
     </ThemeProvider>
   );
-};
-
+}
 export default BarcodeScanner;

@@ -1,9 +1,7 @@
 "use client";
-// import 'boxicons';
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   Box,
-  Icon,
   Button,
   AppBar,
   Toolbar,
@@ -13,46 +11,64 @@ import {
   List,
   ListItem,
   ListItemButton,
+  ListItemIcon,
   ListItemText,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
+import {
+  Menu as MenuIcon,
+  Home as HomeIcon,
+  Search as SearchIcon,
+  Info as InfoIcon,
+  HelpOutline as FaqIcon,
+  Mail as ContactIcon,
+  QrCodeScanner,
+} from "@mui/icons-material";
 import { useRouter } from "next/navigation";
-import Head from "next/head";
-import Script from "next/script"; // Import Script from next/script
-import { SignedIn, SignedOut, UserButton, useUser } from "@clerk/nextjs";
+import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
 
-const CustomAppBar = ({ defaultTitle }) => {
-  const [open, setOpen] = useState(false);
+const navItems = [
+  { label: "Home", path: "/", icon: <HomeIcon /> },
+  { label: "Search", path: "/search", icon: <SearchIcon /> },
+  { label: "About", path: "/about", icon: <InfoIcon /> },
+  { label: "FAQ", path: "/faq", icon: <FaqIcon /> },
+  { label: "Contact", path: "/contact", icon: <ContactIcon /> },
+];
+
+const CustomAppBar = () => {
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const router = useRouter();
-  const { user } = useUser(); // Get current user details from Clerk
-  const toggleDrawer = (newOpen) => () => {
-    setOpen(newOpen);
-  };
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down("md"));
+
   const DrawerList = (
-    <Box sx={{ width: 250 }} role="presentation" onClick={toggleDrawer(false)}>
+    <Box sx={{ width: 260, pt: 1 }} role="presentation" onClick={() => setDrawerOpen(false)}>
+      <Box sx={{ px: 2, py: 2, mb: 1 }}>
+        <Typography variant="h6" fontWeight={800} color="primary">
+          Toxiscan
+        </Typography>
+      </Box>
       <List>
-        {["Home", "Search", "About Us", "FAQ", "Contact Us"].map((text) => (
-          <ListItem key={text} disablePadding>
+        {navItems.map((item) => (
+          <ListItem key={item.label} disablePadding sx={{ px: 1, mb: 0.5 }}>
             <ListItemButton
-              onClick={() =>
-                router.push(
-                  text === "Search"
-                    ? "/search"
-                    : text === "Home"
-                    ? "/"
-                    : text === "About Us"
-                    ? "/about"
-                    : text === "FAQ"
-                    ? "/faq"
-                    : "/contact"
-                )
-              }
+              onClick={() => router.push(item.path)}
+              sx={{
+                borderRadius: 2,
+                "&:hover": { bgcolor: "primary.main", color: "white" },
+                "&:hover .MuiListItemIcon-root, &:hover .MuiListItemText-root": {
+                  color: "white",
+                },
+              }}
             >
-              <Typography
-                variant="h6"
-                sx={{ fontWeight: "bold", marginBottom: 4 }}
-              >
-                {text}
-              </Typography>
+              <ListItemIcon sx={{ minWidth: 40, color: "primary.main" }}>
+                {item.icon}
+              </ListItemIcon>
+              <ListItemText
+                primary={item.label}
+                primaryTypographyProps={{ fontWeight: 600, fontSize: "0.95rem" }}
+              />
             </ListItemButton>
           </ListItem>
         ))}
@@ -62,76 +78,110 @@ const CustomAppBar = ({ defaultTitle }) => {
 
   return (
     <>
-      <Script
-        src="https://unpkg.com/boxicons@2.1.4/dist/boxicons.js"
-        strategy="beforeInteractive"
-      />
+      <AppBar
+        position="fixed"
+        elevation={0}
+        sx={{
+          bgcolor: "rgba(255,255,255,0.85)",
+          backdropFilter: "blur(20px)",
+          borderBottom: "1px solid rgba(41,82,74,0.08)",
+          color: "text.primary",
+        }}
+      >
+        <Toolbar sx={{ px: { xs: 2, md: 4 } }}>
+          <IconButton
+            edge="start"
+            onClick={() => setDrawerOpen(true)}
+            sx={{ color: "primary.main", mr: 1 }}
+          >
+            <MenuIcon />
+          </IconButton>
 
-      <Box sx={{ flexGrow: 1 }}>
-        <AppBar
-          position="fixed"
-          sx={{ backgroundColor: "primary.main", color: "common.white" }}
-        >
-          <Toolbar>
-            <Box sx={{ display: "flex", alignItems: "center", flexGrow: 1 }}>
-              <IconButton onClick={toggleDrawer(true)} sx={{ zIndex: 10 }}>
-                <box-icon
-                  name="barcode-reader"
-                  size="lg"
-                  color="white"
-                ></box-icon>
-              </IconButton>
+          <Box
+            sx={{ display: "flex", alignItems: "center", gap: 1, cursor: "pointer" }}
+            onClick={() => router.push("/")}
+          >
+            <Box
+              sx={{
+                width: 36,
+                height: 36,
+                borderRadius: 2,
+                bgcolor: "primary.main",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <QrCodeScanner sx={{ color: "white", fontSize: 20 }} />
             </Box>
+            <Typography variant="h6" fontWeight={800} color="primary" sx={{ display: { xs: "none", sm: "block" } }}>
+              Toxiscan
+            </Typography>
+          </Box>
 
-            {/* Show login and signup buttons when the user is signed out */}
-            <SignedOut>
-              <Button
-                variant="outlined"
-                color="inherit"
-                size="large"
-                sx={{ margin: 2 }}
-                href="/sign-in"
-              >
-                Sign In
-              </Button>
-              <Button
-                variant="outlined"
-                color="inherit"
-                size="large"
-                sx={{ margin: 2 }}
-                href="/sign-up"
-              >
-                Sign Up
-              </Button>
-            </SignedOut>
-
-            {/* Show user button when the user is signed in */}
-            <SignedIn>
-              <Box sx={{ width: 56, height: 56 }}>
-                <UserButton
-                  appearance={{
-                    elements: {
-                      userButtonAvatarBox: {
-                        width: "90%",
-                        height: "90%",
-                      },
+          {!isMobile && (
+            <Box sx={{ display: "flex", gap: 1, ml: 4 }}>
+              {navItems.map((item) => (
+                <Button
+                  key={item.label}
+                  onClick={() => router.push(item.path)}
+                  sx={{
+                    color: "text.primary",
+                    fontWeight: 600,
+                    fontSize: "0.9rem",
+                    borderRadius: 2,
+                    px: 2,
+                    "&:hover": {
+                      bgcolor: "primary.main",
+                      color: "white",
                     },
                   }}
-                />
-              </Box>
-            </SignedIn>
-          </Toolbar>
-        </AppBar>
-        <Drawer
-          open={open}
-          onClose={toggleDrawer(false)}
-          PaperProps={{
-            sx: { backgroundColor: "primary.main", color: "common.white" },
-          }}
-        >
-          {DrawerList}
-        </Drawer>
-      </Box>
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </Box>
+          )}
+
+          <Box sx={{ flexGrow: 1 }} />
+
+          <SignedOut>
+            <Button
+              variant="outlined"
+              color="primary"
+              size="small"
+              href="/sign-in"
+              sx={{ mr: 1 }}
+            >
+              Sign In
+            </Button>
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              href="/sign-up"
+            >
+              Sign Up
+            </Button>
+          </SignedOut>
+          <SignedIn>
+            <UserButton afterSignOutUrl="/" />
+          </SignedIn>
+        </Toolbar>
+      </AppBar>
+
+      <Drawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        PaperProps={{
+          sx: {
+            bgcolor: "background.paper",
+            borderRight: "1px solid rgba(0,0,0,0.06)",
+          },
+        }}
+      >
+        {DrawerList}
+      </Drawer>
     </>
   );
 };
