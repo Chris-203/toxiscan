@@ -1,52 +1,86 @@
 import { NextResponse } from "next/server";
 
+const SEARCH_URL = "https://world.openfoodfacts.org/cgi/search.pl";
+const HEADERS = {
+  "User-Agent": "TxiScan/1.0 (https://github.com/Chris-203/toxiscan)",
+};
+const TIMEOUT_MS = 10000;
+
+async function fetchWithRetry(url, retries = 2) {
+  for (let i = 0; i <= retries; i++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const response = await fetch(url, {
+        headers: HEADERS,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (response.status === 503 && i < retries) {
+        await new Promise((r) => setTimeout(r, 2000 * (i + 1)));
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      return await response.json();
+    } catch (error) {
+      clearTimeout(timer);
+      if (i === retries) throw error;
+      await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+    }
+  }
+}
+
 export async function GET(req) {
   const { searchParams } = new URL(req.url);
-  const baseUrl = "https://world.openfoodfacts.org/cgi/search.pl?action=process";
 
-  const tagType = searchParams.get("tagtype_0") || "countries";
-  const tagContains = searchParams.get("tag_contains_0") || "contains";
-  const tag = searchParams.get("tag_0") || "";
+  const country = searchParams.get("country") || "";
   const sortBy = searchParams.get("sort_by") || "";
   const pageSize = searchParams.get("page_size") || "50";
   const category = searchParams.get("category") || "";
-  const page = searchParams.get("page") || "1"; // Get the page number
-  const searchTerm = searchParams.get("search") || ""; // Get the search term
+  const page = searchParams.get("page") || "1";
+  const searchTerm = (searchParams.get("search") || "").trim();
 
-  let url = `${baseUrl}&tagtype_0=${tagType}&tag_contains_0=${tagContains}&tag_0=${tag}&sort_by=${sortBy}&page_size=${pageSize}&page=${page}&json=true`;
-
-  if (category) {
-    url += `&tagtype_1=categories&tag_contains_1=contains&tag_1=${category}`;
-  }
+  const params = new URLSearchParams();
+  params.set("search_simple", "1");
+  params.set("action", "process");
+  params.set("json", "1");
+  params.set("page_size", pageSize);
+  params.set("page", page);
 
   if (searchTerm) {
-    url += `&search_terms=${encodeURIComponent(searchTerm)}`;
+    params.set("search_terms", searchTerm);
+  } else if (sortBy) {
+    params.set("sort_by", sortBy);
+  } else {
+    params.set("sort_by", "popularity");
+  }
+
+  if (category && category.trim()) {
+    params.set("categories_tags", `en:${category}`);
+  }
+
+  if (country && country.trim()) {
+    params.set("countries_tags", `en:${country}`);
   }
 
   try {
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": "Toxiscan - Version 1.0 - Toxiscan.com",
-      },
-    });
+    const data = await fetchWithRetry(`${SEARCH_URL}?${params.toString()}`);
 
-    if (!response.ok) {
-      throw new Error(`Failed to fetch data: ${response.statusText}`);
-    }
-
-    const data = await response.json();
-
-    // Check if the data structure is as expected
     if (!data.products || !Array.isArray(data.products)) {
-      throw new Error("Invalid data format received from API");
+      return NextResponse.json([], { status: 200 });
     }
 
     return NextResponse.json(data.products);
   } catch (error) {
-    console.error("API Error:", error.message);
+    console.error("Open Food Facts API Error:", error.message);
     return NextResponse.json(
-      { error: error.message }, 
-      { status: 500 } // Ensure a valid HTTP status code is returned
+      { error: "Search is temporarily unavailable. Please try again in a moment." },
+      { status: 502 }
     );
   }
 }
