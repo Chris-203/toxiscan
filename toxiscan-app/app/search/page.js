@@ -30,6 +30,9 @@ import { NoFood as NoFoodIcon, ErrorOutline } from "@mui/icons-material";
 import debounce from "lodash/debounce";
 import { useAuth } from "@clerk/nextjs";
 const MIN_SEARCH_CHARS = 3;
+let defaultCache = null;
+let defaultCacheTime = 0;
+const CACHE_TTL = 60 * 60 * 1000;
 export default function SearchPage() {
   const router = useRouter();
   const [products, setProducts] = useState([]);
@@ -44,10 +47,18 @@ export default function SearchPage() {
   const { isSignedIn } = useAuth();
   const abortRef = useRef(null);
   const prevLenRef = useRef(0);
+  const prevFiltersRef = useRef({ country: "", sortBy: "", category: "" });
   const trimmedSearch = searchTerm.trim();
   const doFetch = useCallback(
     async (search, countryVal, sortByVal, categoryVal, pageVal) => {
       if (abortRef.current) abortRef.current.abort();
+      const isDefaultView = !search && !countryVal && !sortByVal && !categoryVal && pageVal <= 1;
+      if (isDefaultView && defaultCache && Date.now() - defaultCacheTime < CACHE_TTL) {
+        setProducts(defaultCache);
+        setError(null);
+        setLoading(false);
+        return;
+      }
       const controller = new AbortController();
       abortRef.current = controller;
       setLoading(true);
@@ -70,6 +81,10 @@ export default function SearchPage() {
         }
         setProducts(Array.isArray(data) ? data : []);
         setError(null);
+        if (isDefaultView) {
+          defaultCache = Array.isArray(data) ? data : [];
+          defaultCacheTime = Date.now();
+        }
       } catch (err) {
         if (err.name !== "AbortError") {
           setError(err.message);
@@ -90,25 +105,41 @@ export default function SearchPage() {
     [doFetch]
   );
   useEffect(() => {
+    doFetch("", "", "", "", 1);
+    return () => abortRef.current?.abort();
+  }, []);
+  useEffect(() => {
     const prevLen = prevLenRef.current;
     const curLen = trimmedSearch.length;
     const isIncreasing = curLen > prevLen;
     const isDecreasing = curLen < prevLen;
-    const hasCategory = category.trim();
     prevLenRef.current = curLen;
     if (isDecreasing) {
       return;
     }
-    if (curLen === 0 && !hasCategory) {
-      debouncedFetch("", country, sortBy, "", page);
+    if (curLen === 0) {
       return;
     }
-    if (isIncreasing && curLen < MIN_SEARCH_CHARS && !hasCategory) {
+    if (isIncreasing && curLen < MIN_SEARCH_CHARS) {
       return;
     }
     debouncedFetch(trimmedSearch, country, sortBy, category, page);
     return () => abortRef.current?.abort();
-  }, [trimmedSearch, country, sortBy, category, page, debouncedFetch]);
+  }, [trimmedSearch, debouncedFetch]);
+  useEffect(() => {
+    const prev = prevFiltersRef.current;
+    const filtersChanged =
+      country !== prev.country || sortBy !== prev.sortBy || category !== prev.category;
+    prevFiltersRef.current = { country, sortBy, category };
+    if (!filtersChanged) return;
+    doFetch(trimmedSearch, country, sortBy, category, page);
+    return () => abortRef.current?.abort();
+  }, [country, sortBy, category]);
+  useEffect(() => {
+    if (page === 1) return;
+    doFetch(trimmedSearch, country, sortBy, category, page);
+    return () => abortRef.current?.abort();
+  }, [page]);
   useEffect(() => {
     const onScroll = () => setShowScrollUp(window.scrollY > 400);
     window.addEventListener("scroll", onScroll);

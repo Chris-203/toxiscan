@@ -1,5 +1,6 @@
 "use client";
 import React, { useRef, useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   Box,
   Typography,
@@ -123,6 +124,7 @@ const nutrientAdvice = {
 };
 
 const ProductDisplay = ({ productData, onBack }) => {
+  const router = useRouter();
   const [additives, setAdditives] = useState([]);
   const [activeSection, setActiveSection] = useState("product");
   const productRef = useRef(null);
@@ -225,6 +227,12 @@ const ProductDisplay = ({ productData, onBack }) => {
       >
         <Container maxWidth="md">
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, overflowX: "auto", pb: 0.5 }}>
+              <IconButton onClick={() => router.back()} size="small">
+                <ArrowBackIcon />
+              </IconButton>
+              <Button variant="text" size="small" onClick={() => router.push("/search")}>
+                Search
+              </Button>
               {sections.map((s) => (
                 <Button
                   key={s.id}

@@ -24,24 +24,38 @@ export async function GET(req) {
   }
 
   try {
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": "Toxiscan - Version 1.0 - Toxiscan.com",
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch data: ${response.statusText}`);
+    let data;
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      const response = await fetch(url, {
+        headers: {
+          "User-Agent": "Toxiscan - Version 1.0 - Toxiscan.com",
+        },
+      });
+      if (response.status === 503 && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        continue;
+      }
+      if (!response.ok) {
+        throw new Error(`Failed to fetch data: ${response.statusText}`);
+      }
+      data = await response.json();
+      break;
     }
-
-    const data = await response.json();
 
     // Check if the data structure is as expected
     if (!data.products || !Array.isArray(data.products)) {
       throw new Error("Invalid data format received from API");
     }
 
-    return NextResponse.json(data.products);
+    const slim = data.products.map((p) => ({
+      code: p.code,
+      product_name: p.product_name,
+      brands: p.brands,
+      image_front_small_url: p.image_front_small_url,
+      nutriscore_grade: p.nutriscore_grade,
+    }));
+
+    return NextResponse.json(slim);
   } catch (error) {
     console.error("API Error:", error.message);
     return NextResponse.json(

@@ -232,17 +232,6 @@ export default function ProductPage() {
     <ThemeProvider theme={CustomTheme}>
       <CustomAppBar />
       <Box sx={{ minHeight: "100vh", bgcolor: "#e8f5e9", pb: 4 }}>
-        <Box sx={{ maxWidth: 700, mx: "auto", px: { xs: 2, sm: 3 }, pt: "72px" }}>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
-            <IconButton onClick={() => router.back()} size="small">
-              <ArrowBack />
-            </IconButton>
-            <Button variant="text" size="small" onClick={() => router.push("/search")}>
-              Search
-            </Button>
-          </Box>
-        </Box>
-
         {loading && <LoadingSkeleton />}
 
         {!loading && notFound && (
